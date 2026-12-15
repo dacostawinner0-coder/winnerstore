@@ -1,0 +1,19 @@
+{
+  "name": "winnerstore",
+  "version": "1.0.0",
+  "description": "WinnerStore - boutique en ligne de produits numériques et gaming (Congo-Brazzaville)",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "NODE_ENV=production node --disable-warning=ExperimentalWarning server.js",
+    "dev": "SEED_DEMO=1 node --disable-warning=ExperimentalWarning --watch server.js",
+    "test": "node --disable-warning=ExperimentalWarning test/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "nodemailer": "^10.6.7"
+  }
+}
