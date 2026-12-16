@@ -46,6 +46,7 @@ app.get('/uploads/:name', (req, res) => {
 // ---------- API ----------
 // Les envois d'images acceptent un corps plus gros ; le reste reste limité.
 app.use(['/api/support/image', '/api/staff/images'], express.json({ limit: '4mb' }));
+app.use('/api/owner/restauration', express.raw({ type: () => true, limit: '80mb' }));
 app.use(express.json({ limit: '50kb' }));
 
 const api = express.Router();

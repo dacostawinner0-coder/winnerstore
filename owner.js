@@ -1,4 +1,11 @@
 import { Router } from 'express';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { UPLOAD_NAME } from '../uploads.js';
+import { verifyPassword } from '../auth.js';
+import { rateLimit } from '../util.js';
 import { all, audit, backupNow, get, getSettings, run, setSetting } from '../db.js';
 import { ALL_PERMS, effectivePerms, hashPassword, requireOwner } from '../auth.js';
 import { config } from '../config.js';
@@ -111,3 +118,76 @@ owner.get('/sauvegarde', (req, res) => {
   audit(req.user.id, 'sauvegarde_telechargee');
   res.download(file, 'winnerstore-sauvegarde.db');
 });
+
+// ---------- Sauvegarde complète (base + images) et restauration ----------
+// Format : fichier .wsb = JSON compressé { format, date, db (base64), uploads { nom: base64 } }
+owner.get('/sauvegarde-complete', (req, res) => {
+  const file = backupNow();
+  const uploads = {};
+  const dir = path.join(config.dataDir, 'uploads');
+  for (const f of readdirSync(dir)) if (UPLOAD_NAME.test(f)) uploads[f] = readFileSync(path.join(dir, f)).toString('base64');
+  const bundle = { format: 'winnerstore-sauvegarde-1', date: nowIso(), db: readFileSync(file).toString('base64'), uploads };
+  const buf = zlib.gzipSync(Buffer.from(JSON.stringify(bundle)));
+  audit(req.user.id, 'sauvegarde_complete_telechargee');
+  res.set({
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': `attachment; filename="winnerstore-sauvegarde-${nowIso().slice(0, 10)}.wsb"`,
+  });
+  res.send(buf);
+});
+
+const REQUIRED_TABLES = ['users', 'products', 'orders', 'settings', 'conversations', 'messages'];
+
+owner.post(
+  '/restauration',
+  rateLimit({ max: 5, windowMs: 3600_000, message: 'Trop de tentatives de restauration. Réessaie plus tard.' }),
+  ah(async (req, res) => {
+    // Opération destructrice : on redemande le mot de passe du propriétaire
+    const pwd = String(req.get('X-Confirm-Password') || '');
+    const me = get('SELECT pass_hash FROM users WHERE id=?', req.user.id);
+    if (!(await verifyPassword(pwd, me.pass_hash))) bad('Mot de passe incorrect', 403);
+    if (!Buffer.isBuffer(req.body) || req.body.length < 100) bad('Fichier de sauvegarde manquant');
+
+    let bundle;
+    try {
+      bundle = JSON.parse(zlib.gunzipSync(req.body, { maxOutputLength: 400 * 1024 * 1024 }).toString('utf8'));
+    } catch {
+      bad("Ce fichier n'est pas une sauvegarde WinnerStore (.wsb)");
+    }
+    if (bundle?.format !== 'winnerstore-sauvegarde-1' || typeof bundle.db !== 'string') bad("Ce fichier n'est pas une sauvegarde WinnerStore (.wsb)");
+    const dbBuf = Buffer.from(bundle.db, 'base64');
+    if (dbBuf.subarray(0, 15).toString() !== 'SQLite format 3') bad('Base de données invalide dans la sauvegarde');
+
+    // On vérifie la base dans un fichier temporaire avant d'y toucher
+    const pending = path.join(config.dataDir, 'restauration-en-attente');
+    rmSync(pending, { recursive: true, force: true });
+    mkdirSync(path.join(pending, 'uploads'), { recursive: true });
+    const dbFile = path.join(pending, 'winnerstore.db');
+    writeFileSync(dbFile, dbBuf);
+    let problem = '';
+    try {
+      const t = new DatabaseSync(dbFile, { readOnly: true });
+      const names = t.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name);
+      for (const need of REQUIRED_TABLES) if (!names.includes(need)) problem = `table manquante : ${need}`;
+      if (!problem && t.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') problem = 'base corrompue';
+      if (!problem && !t.prepare("SELECT 1 FROM users WHERE role='owner'").get()) problem = 'aucun compte propriétaire';
+      t.close();
+    } catch (e) {
+      problem = 'base illisible';
+    }
+    if (problem) {
+      rmSync(pending, { recursive: true, force: true });
+      bad(`Sauvegarde refusée (${problem})`);
+    }
+    for (const [name, b64] of Object.entries(bundle.uploads || {})) {
+      if (!UPLOAD_NAME.test(name)) continue;
+      const img = Buffer.from(String(b64), 'base64');
+      if (img.length > 3 * 1024 * 1024) continue;
+      writeFileSync(path.join(pending, 'uploads', name), img);
+    }
+    audit(req.user.id, 'restauration_demandee', `sauvegarde du ${String(bundle.date || '?').slice(0, 19)}`);
+    res.json({ ok: true, message: 'Sauvegarde acceptée. Le site redémarre pour la restaurer (environ 1 minute). Reconnecte-toi ensuite avec le compte de la sauvegarde.' });
+    // Redémarrage : Render relance le service automatiquement ; la restauration est appliquée au démarrage.
+    setTimeout(() => process.exit(0), 800);
+  })
+);

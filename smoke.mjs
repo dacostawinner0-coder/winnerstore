@@ -54,7 +54,7 @@ function client() {
     }
     return { status: res.status, json, text, headers: res.headers };
   };
-  return { get: (u) => call('GET', u), post: (u, b = {}) => call('POST', u, b), put: (u, b = {}) => call('PUT', u, b), patch: (u, b = {}) => call('PATCH', u, b), del: (u) => call('DELETE', u), raw: call };
+  return { jar, get: (u) => call('GET', u), post: (u, b = {}) => call('POST', u, b), put: (u, b = {}) => call('PUT', u, b), patch: (u, b = {}) => call('PATCH', u, b), del: (u) => call('DELETE', u), raw: call };
 }
 
 async function waitReady() {
@@ -350,6 +350,44 @@ try {
   await carol.post('/api/auth/inscription', { email: 'carol@example.com', password: 'MotDePasse-3', pseudo: 'Carol' });
   r = await carol.post('/api/commandes', { productId: uc60.id, qty: 1, idJoueur: 'abc123' });
   ok(r.status === 503, 'boutique fermée : commande refusée');
+
+  // ----- Sauvegarde complète puis restauration -----
+  r = await boss.raw('GET', '/api/owner/sauvegarde-complete');
+  ok(r.status === 200 && r.headers.get('content-disposition').includes('.wsb'), 'sauvegarde complète (.wsb) téléchargeable');
+  const bundleRes = await fetch(BASE + '/api/owner/sauvegarde-complete', { headers: { 'X-Requested-With': 'winnerstore', Cookie: Object.entries(boss.jar || {}).map(([k, v]) => `${k}=${v}`).join('; ') } });
+  const bundle = Buffer.from(await bundleRes.arrayBuffer());
+  r = await boss.put('/api/owner/reglages', { boutique_ouverte: true });
+  ok(r.status === 200 && r.json.reglages.boutique_ouverte === true, 'boutique rouverte avant restauration');
+  const cookieOf = () => Object.entries(boss.jar || {}).map(([k, v]) => `${k}=${v}`).join('; ');
+  const restore = (body, pwd) => fetch(BASE + '/api/owner/restauration', { method: 'POST', headers: { 'X-Requested-With': 'winnerstore', 'X-Confirm-Password': pwd, 'Content-Type': 'application/octet-stream', Cookie: cookieOf() }, body });
+  let rr = await restore(bundle, 'mauvais');
+  ok(rr.status === 403, 'restauration : mot de passe obligatoire');
+  rr = await restore(Buffer.from('ceci nest pas une sauvegarde'.repeat(10)), OWNER.password);
+  ok(rr.status === 400, 'restauration : fichier invalide refusé');
+  rr = await fetch(BASE + '/api/owner/restauration', { method: 'POST', headers: { 'X-Requested-With': 'winnerstore', 'Content-Type': 'application/octet-stream' }, body: bundle });
+  ok(rr.status === 401 || rr.status === 403, 'restauration : réservée au propriétaire connecté');
+  rr = await restore(bundle, OWNER.password);
+  ok(rr.status === 200, 'restauration acceptée');
+  await new Promise((res) => child.once('exit', res));
+  // Redémarrage sur le même dossier de données : la base de la sauvegarde doit être en place
+  const child2 = spawn('node', ['--disable-warning=ExperimentalWarning', 'server.js'], {
+    cwd: root,
+    env: { ...process.env, PORT: String(port), DATA_DIR: dataDir, OWNER_EMAIL: OWNER.email, OWNER_PASSWORD: OWNER.password, OWNER_WHATSAPP: WA, BASE_URL: BASE, NODE_ENV: 'test' },
+  });
+  child2.stdout.on('data', (d) => (logs += d));
+  child2.stderr.on('data', (d) => (logs += d));
+  try {
+    await waitReady();
+    const boss2 = client();
+    r = await boss2.post('/api/auth/connexion', OWNER);
+    ok(r.status === 200, 'connexion après restauration');
+    r = await boss2.get('/api/owner/reglages');
+    ok(r.status === 200 && r.json.reglages.boutique_ouverte === false, 'restauration : les données de la sauvegarde sont revenues');
+    r = await boss2.get('/api/staff/commandes');
+    ok(r.status === 200 && r.json.commandes.length >= 2, 'restauration : commandes retrouvées');
+  } finally {
+    child2.kill();
+  }
 } catch (e) {
   failed++;
   console.log('Erreur dans le test :', e);

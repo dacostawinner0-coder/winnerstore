@@ -29,7 +29,8 @@ Envoyés automatiquement : bienvenue, commande créée, paiement reçu, livraiso
 1. Catalogue : renseigne le **coût fournisseur en EUR** (Instant Gaming) ; le prix client = coût × 655,957 × 1,20, arrondi (réglable). Publie le produit. Vérifie le coût régulièrement.
 2. Commande payée → tu reçois un e-mail → tu achètes chez le fournisseur → tu colles le code (ou la confirmation de recharge) → « Marquer comme livrée » : le client est prévenu par e-mail et le site, et **seulement alors** voit ton WhatsApp.
 3. Équipe : crée des assistants support (chat uniquement) ou des admins avec permissions choisies. Seul le propriétaire gère l'équipe, les réglages et les sauvegardes.
-4. Sauvegarde automatique quotidienne (7 conservées) + téléchargement dans Réglages.
+4. **Sauvegarde / restauration** (Réglages) : « Télécharger la sauvegarde complète » donne un fichier `.wsb` (base + images). Fais-le avant chaque redéploiement. Pour tout remettre : Réglages > Restaurer, choisis le `.wsb`, saisis ton mot de passe ; le site redémarre seul et retrouve les données. Sur Render gratuit (sans disque), c'est ton filet de sécurité, mais n'oublie pas qu'entre deux sauvegardes les nouvelles commandes peuvent être perdues : prends un disque dès que tu vends vraiment.
+   Une copie automatique quotidienne (7 conservées) est aussi faite sur le serveur.
 
 ## Limites connues / à décider
 - **Portefeuille WinnerStore non implémenté** (règles non définies dans le cahier des charges).

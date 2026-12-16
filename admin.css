@@ -117,3 +117,5 @@ button.row-card:hover { box-shadow: 0 2px 4px rgba(20,20,30,.08), 0 10px 24px rg
   .adm-top .who .role { display: none; }
   .adm-top .who a, .adm-top .who button { padding: 6px 10px; font-size: .82rem; }
 }
+.btn.danger { background: #b91c1c; color: #fff; border-color: #b91c1c; }
+.btn.danger:disabled { opacity: .6; }

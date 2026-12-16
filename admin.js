@@ -886,7 +886,7 @@ async function viewReglages(el, ctx) {
 
   clear(el);
   el.append(h('h1', { text: 'Réglages' }), form,
-    h('div', { class: 'panel', style: { marginTop: '16px' } }, h('h2', { text: 'Sauvegarde' }), h('p', { class: 'sub', text: "Télécharge une copie de la base de données (clients, commandes, catalogue). Garde-la en lieu sûr : elle contient des données personnelles. Une copie automatique est aussi faite chaque jour sur le serveur." }), h('a', { class: 'btn ghost', href: '/api/owner/sauvegarde', text: 'Télécharger une sauvegarde' })),
+    backupPanel(),
     h('h2', { style: { margin: '20px 0 8px' }, text: 'Journal des actions sensibles' }),
     h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', { text: 'Quand' }), h('th', { text: 'Qui' }), h('th', { text: 'Action' }), h('th', { class: 'hide-s', text: 'Détail' }))),
       h('tbody', {}, jr.journal.slice(0, 80).map((x) => h('tr', {}, h('td', { text: dt(x.at) }), h('td', { text: x.par }), h('td', { text: x.action.replace(/_/g, ' ') }), h('td', { class: 'hide-s', text: x.detail })))))));
@@ -910,3 +910,43 @@ async function boot() {
   await route();
 }
 boot();
+
+
+// ---------- Sauvegarde / restauration ----------
+function backupPanel() {
+  const msgBox = h('div', {});
+  const note = (kind, t) => { clear(msgBox); msgBox.append(h('p', { class: kind === 'err' ? 'error' : 'sub', style: kind === 'ok' ? { color: 'var(--ok, #15803d)' } : {}, text: t })); };
+  const file = h('input', { type: 'file', accept: '.wsb', style: { display: 'none' } });
+  const pwd = h('input', { type: 'password', placeholder: 'Ton mot de passe propriétaire', autocomplete: 'current-password' });
+  const restoreBtn = h('button', { class: 'btn danger', type: 'button', text: 'Restaurer cette sauvegarde' });
+  const chosen = h('span', { class: 'sub', text: 'Aucun fichier choisi' });
+  const pick = h('button', { class: 'btn ghost', type: 'button', text: 'Choisir un fichier .wsb', onclick: () => file.click() });
+  file.addEventListener('change', () => { chosen.textContent = file.files[0] ? file.files[0].name : 'Aucun fichier choisi'; });
+  restoreBtn.addEventListener('click', async () => {
+    const f = file.files[0];
+    if (!f) return note('err', 'Choisis d\'abord un fichier de sauvegarde (.wsb).');
+    if (!pwd.value) return note('err', 'Saisis ton mot de passe pour confirmer.');
+    if (!confirm('Cette action REMPLACE toutes les données actuelles (clients, commandes, produits) par celles de la sauvegarde. Continuer ?')) return;
+    restoreBtn.disabled = true;
+    note('', 'Envoi en cours...');
+    try {
+      const res = await fetch('/api/owner/restauration', { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'winnerstore', 'X-Confirm-Password': pwd.value, 'Content-Type': 'application/octet-stream' }, body: f });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.erreur || 'Restauration refusée');
+      note('ok', data.message);
+      setTimeout(() => { location.href = '/admin'; }, 45000);
+    } catch (e) {
+      restoreBtn.disabled = false;
+      note('err', e.message);
+    }
+  });
+  return h('div', { class: 'panel', style: { marginTop: '16px' } },
+    h('h2', { text: 'Sauvegarde et restauration' }),
+    h('p', { class: 'sub', text: "Télécharge une sauvegarde complète (clients, commandes, catalogue, images, conversations). Fais-le AVANT chaque redéploiement, puis restaure-la après si les données ont disparu. Garde ce fichier en lieu sûr : il contient des données personnelles. Une copie automatique est aussi faite chaque jour sur le serveur." }),
+    h('a', { class: 'btn', href: '/api/owner/sauvegarde-complete', text: 'Télécharger la sauvegarde complète' }),
+    h('h3', { style: { margin: '18px 0 6px' }, text: 'Restaurer' }),
+    h('p', { class: 'sub', text: 'Remplace toutes les données actuelles par celles du fichier. Le site redémarre ensuite tout seul.' }),
+    h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '10px' } }, pick, chosen, file),
+    h('div', { class: 'field' }, pwd),
+    restoreBtn, msgBox);
+}

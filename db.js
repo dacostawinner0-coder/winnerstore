@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import { nowIso } from './util.js';
@@ -9,6 +9,22 @@ mkdirSync(path.join(config.dataDir, 'uploads'), { recursive: true });
 mkdirSync(path.join(config.dataDir, 'backups'), { recursive: true });
 
 const DB_FILE = path.join(config.dataDir, 'winnerstore.db');
+
+// Restauration demandée depuis le tableau de bord : appliquée ici, avant l'ouverture de la base.
+const PENDING = path.join(config.dataDir, 'restauration-en-attente');
+if (existsSync(path.join(PENDING, 'winnerstore.db'))) {
+  try {
+    if (existsSync(DB_FILE)) copyFileSync(DB_FILE, path.join(config.dataDir, 'backups', `avant-restauration-${Date.now()}.db`));
+    for (const ext of ['-wal', '-shm']) rmSync(DB_FILE + ext, { force: true });
+    renameSync(path.join(PENDING, 'winnerstore.db'), DB_FILE);
+    const up = path.join(PENDING, 'uploads');
+    if (existsSync(up)) for (const f of readdirSync(up)) copyFileSync(path.join(up, f), path.join(config.dataDir, 'uploads', f));
+    console.log('Restauration de la sauvegarde appliquée.');
+  } catch (e) {
+    console.error('Restauration impossible :', e.message);
+  }
+  rmSync(PENDING, { recursive: true, force: true });
+}
 export const db = new DatabaseSync(DB_FILE);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 
